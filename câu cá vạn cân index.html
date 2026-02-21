@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Câu Cá Vạn Cân — One Stage</title>
+<style>
+  :root{--bg:#071029;--panel:#0f1b2e;--accent:#3fb0ff;--danger:#ff5a5a;--warn:#ffcc33}
+  html,body{height:100%;margin:0;background:var(--bg);color:#eee;font-family:Inter,system-ui,Segoe UI,Roboto,Arial}
+  canvas{display:block;position:fixed;left:0;top:0}
+  /* Overlay / HUD */
+  .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:auto}
+  .panel{background:linear-gradient(180deg,#0c1a2b,#091425);border:1px solid rgba(255,255,255,0.03);padding:18px;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,0.6);min-width:300px}
+  button{background:#17304f;border:1px solid rgba(255,255,255,0.04);color:#dff3ff;padding:10px 14px;border-radius:10px;font-weight:600;cursor:pointer}
+  #overlayStart .panel h1{margin:0 0 8px 0;font-size:20px}
+  #overlayStart .panel p{margin:0 0 12px 0;color:#9fbcd9;font-size:13px}
+  #pauseMenu{display:none}
+  #upgradePopup,#resultPopup{display:none}
+  /* HUD */
+  #hud{position:fixed;left:12px;top:12px;pointer-events:none;user-select:none;width:calc(100% - 24px);display:flex;flex-direction:column;gap:6px}
+  .hudRow{display:flex;gap:8px;align-items:center;}
+  .bar{height:12px;background:rgba(255,255,255,0.07);border-radius:8px;overflow:hidden;width:240px}
+  .bar > i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),#6ae1ff);transition:width .06s linear}
+  .bar.tension > i{background:linear-gradient(90deg,var(--warn),var(--danger));}
+  .small{font-size:13px;color:#b8d8f0}
+  #modifierIcons{display:flex;gap:6px;margin-left:8px}
+  .mod{width:28px;height:28px;border-radius:6px;background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:center;font-size:14px;color:#d9eefc}
+  /* Mobile controls */
+  #mobileControls{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);display:none;gap:12px;pointer-events:auto}
+  .ctl{width:72px;height:72px;border-radius:50%;background:linear-gradient(180deg,#13324a,#0d2436);display:flex;align-items:center;justify-content:center;color:#dff3ff;font-weight:700;border:2px solid rgba(255,255,255,0.04)}
+  @media (max-width:800px){
+    #mobileControls{display:flex}
+    #hud{left:8px;top:8px}
+  }
+  /* debug */
+  #debug{position:fixed;right:12px;bottom:12px;background:rgba(0,0,0,0.45);padding:8px;border-radius:8px;font-family:monospace;font-size:12px;display:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<!-- Start Overlay -->
+<div id="overlayStart" class="overlay" style="background:linear-gradient(0deg,rgba(0,0,0,0.35),rgba(0,0,0,0.15))">
+  <div class="panel">
+    <h1>Câu Cá Vạn Cân</h1>
+    <p>One-stage: cast → bite → giằng co → kéo lên → nhận thưởng.<br>Controls: Hold Left Mouse = Reel | Shift/Right = Ease | Space = Pump | A/D = angle</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button id="btnStart">Bắt đầu</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pause -->
+<div id="pauseMenu" class="overlay" style="background:rgba(0,0,0,0.5)">
+  <div class="panel">
+    <h3>Pause</h3>
+    <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
+      <label class="small">Master <input id="volMaster" type="range" min="0" max="1" step="0.01" value="0.8"></label>
+      <label class="small">Music <input id="volMusic" type="range" min="0" max="1" step="0.01" value="0.6"></label>
+      <label class="small">SFX <input id="volSfx" type="range" min="0" max="1" step="0.01" value="0.9"></label>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+      <button id="btnResume">Resume</button>
+    </div>
+  </div>
+</div>
+
+<!-- Upgrade Popup -->
+<div id="upgradePopup" class="overlay">
+  <div class="panel" style="min-width:360px">
+    <h3>Chọn 1 thẻ nâng cấp</h3>
+    <div id="upgradeOptions" style="display:flex;gap:8px;margin-top:10px"></div>
+  </div>
+</div>
+
+<!-- Result Popup -->
+<div id="resultPopup" class="overlay">
+  <div class="panel">
+    <div id="resultText" style="font-size:15px"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+      <button id="btnNext">Câu tiếp</button>
+    </div>
+  </div>
+</div>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="hudRow">
+    <div class="small">Tension</div>
+    <div class="bar tension"><i id="tensionFill"></i></div>
+    <div class="small" id="tensionPct">0%</div>
+    <div id="modifierIcons"></div>
+  </div>
+  <div class="hudRow">
+    <div class="small">Fish Stamina</div>
+    <div class="bar"><i id="staminaFill"></i></div>
+    <div style="flex:1"></div>
+    <div class="small">Dur:<span id="durText">100</span></div>
+    <div style="width:10px"></div>
+    <div class="small">Line:<span id="lineText">100</span></div>
+  </div>
+  <div class="hudRow">
+    <div class="small">Score: <b id="scoreText">0.0</b>kg</div>
+    <div style="width:20px"></div>
+    <div class="small">Combo: <b id="comboText">0</b></div>
+    <div style="flex:1"></div>
+    <div class="small">Best: <b id="bestText">0.0</b>kg</div>
+  </div>
+</div>
+
+<!-- Mobile Controls -->
+<div id="mobileControls">
+  <div id="mReel" class="ctl">REEL</div>
+  <div id="mEase" class="ctl">EASE</div>
+  <div id="mPump" class="ctl">PUMP</div>
+</div>
+
+<div id="debug"></div>
+
+<script>
+/* =========================================================================================
+   Single-file game "Câu Cá Vạn Cân"
+   Modules (comment headers): //Core, //Util, //Input, //World, //FishAI, //RodLine, //ReelFight,
+   //UI, //Audio, //SaveLoad, //VFX, //Debug
+   ========================================================================================= */
+
+/* ============================== //Core ================================== */
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', { alpha: false });
+let DPR = Math.max(1, window.devicePixelRatio || 1);
+let W=innerWidth, H=innerHeight;
+function resize(){
+  DPR = Math.max(1, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+let running=false;
+let last = performance.now();
+let accum = 0;
+const FIXED_DT = 1/60;
+let timeScale = 1;
+let paused = false;
+let seed = Math.floor(Math.random()*1000000);
+
+function startGame(){
+  if(!Audio.initialized) Audio.init();
+  newRun();
+  document.getElementById('overlayStart').style.display='none';
+  running = true; last = performance.now();
+  requestAnimationFrame(frame);
+}
+document.getElementById('btnStart').onclick = startGame;
+document.getElementById('btnResume').onclick = ()=>{ paused=false; document.getElementById('pauseMenu').style.display='none'; };
+
+function frame(now){
+  if(!running) return;
+  let dt = (now - last)/1000 * timeScale;
+  last = now;
+  if(document.hidden) dt=0;
+  accum += dt;
+  while(accum >= FIXED_DT){
+    fixedUpdate(FIXED_DT);
+    accum -= FIXED_DT;
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+
+/* ============================== //Util ================================== */
+function clamp(v,a,b){ return v<a?a:v>b?b:v; }
+function rand(a,b){ return Math.random()*(b-a)+a; }
+function choose(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+function lerp(a,b,t){ return a + (b-a)*t; }
+function seededRand() { seed = (seed * 1664525 + 1013904223) | 0; return (seed >>> 0) / 4294967296; }
+
+/* ============================== //Input ================================== */
+const Input = {
+  reel:false, ease:false, pump:false, dir:0, touchX:0, touchActive:false
+};
+window.addEventListener('mousedown', (e)=>{ if(e.button===0) Input.reel=true; if(e.button===2) Input.ease=true; });
+window.addEventListener('mouseup', (e)=>{ if(e.button===0) Input.reel=false; if(e.button===2) Input.ease=false; });
+window.addEventListener('contextmenu', e=>e.preventDefault());
+window.addEventListener('keydown', (e)=>{
+  if(e.code==='Space'){ Input.pump=true; }
+  if(e.code==='ShiftLeft' || e.code==='ShiftRight') Input.ease=true;
+  if(e.code==='KeyA'||e.code==='ArrowLeft') Input.dir=-1;
+  if(e.code==='KeyD'||e.code==='ArrowRight') Input.dir=1;
+  if(e.code==='Escape'){ paused = !paused; document.getElementById('pauseMenu').style.display = paused ? 'flex' : 'none'; }
+  if(e.code==='F1'){ debug.show = !debug.show; document.getElementById('debug').style.display = debug.show ? 'block' : 'none'; e.preventDefault(); }
+});
+window.addEventListener('keyup', (e)=>{
+  if(e.code==='Space') Input.pump=false;
+  if(e.code==='ShiftLeft' || e.code==='ShiftRight') Input.ease=false;
+  if((e.code==='KeyA'||e.code==='ArrowLeft') && Input.dir<0) Input.dir=0;
+  if((e.code==='KeyD'||e.code==='ArrowRight') && Input.dir>0) Input.dir=0;
+});
+const mReel = document.getElementById('mReel'), mEase=document.getElementById('mEase'), mPump=document.getElementById('mPump');
+mReel.addEventListener('touchstart', e=>{ Input.reel=true; e.preventDefault(); }); mReel.addEventListener('touchend', e=>{ Input.reel=false; e.preventDefault(); });
+mEase.addEventListener('touchstart', e=>{ Input.ease=true; e.preventDefault(); }); mEase.addEventListener('touchend', e=>{ Input.ease=false; e.preventDefault(); });
+mPump.addEventListener('touchstart', e=>{ Input.pump=true; e.preventDefault(); }); mPump.addEventListener('touchend', e=>{ Input.pump=false; e.preventDefault(); });
+
+/* ============================== //SaveLoad =============================== */
+const Save = {
+  keyBest: 'cvk_bestCatch',
+  getBest(){ return parseFloat(localStorage.getItem(this.keyBest)||'0'); },
+  setBest(v){ localStorage.setItem(this.keyBest, v.toFixed(2)); }
+};
+
+/* ============================== //UI ==================================== */
+const hud = {
+  tensionEl: document.getElementById('tensionFill'),
+  tensionPct: document.getElementById('tensionPct'),
+  staminaEl: document.getElementById('staminaFill'),
+  durText: document.getElementById('durText'),
+  lineText: document.getElementById('lineText'),
+  scoreText: document.getElementById('scoreText'),
+  comboText: document.getElementById('comboText'),
+  bestText: document.getElementById('bestText'),
+  modifierIcons: document.getElementById('modifierIcons')
+};
+document.getElementById('btnNext').onclick = ()=>{ document.getElementById('resultPopup').style.display='none'; spawnFish(); };
+function updateHUD(){
+  hud.tensionEl.style.width = `${clamp(tension/rod.maxTension,0,1)*100}%`;
+  hud.tensionPct.textContent = Math.round(clamp(tension/rod.maxTension,0,1)*100) + '%';
+  hud.staminaEl.style.width = `${fish?clamp(fish.stamina/fish.maxStamina,0,1)*100:0}%`;
+  hud.durText.textContent = Math.round(rod.durability);
+  hud.lineText.textContent = Math.round(rod.integrity);
+  hud.scoreText.textContent = world.score.toFixed(1);
+  hud.comboText.textContent = world.combo;
+  hud.bestText.textContent = Save.getBest().toFixed(1);
+}
+function setModifiersIcons(){
+  hud.modifierIcons.innerHTML='';
+  if(world.modifiers.wind) { const d=document.createElement('div'); d.className='mod'; d.textContent='🌬'; hud.modifierIcons.appendChild(d); }
+  if(world.modifiers.current) { const d=document.createElement('div'); d.className='mod'; d.textContent='🌊'; hud.modifierIcons.appendChild(d); }
+  if(world.modifiers.hazard) { const d=document.createElement('div'); d.className='mod'; d.textContent='🪨'; hud.modifierIcons.appendChild(d); }
+}
+
+/* ============================== //VFX =================================== */
+const Particles = {
+  pool: [],
+  active: [],
+  init(n=200){ for(let i=0;i<n;i++) this.pool.push({x:0,y:0,vx:0,vy:0,life:0}); },
+  spawn(x,y,n=10,spread=80,vy=-120){ for(let i=0;i<n;i++){ const p = this.pool.pop() || {x:0,y:0,vx:0,vy:0,life:0}; p.x=x; p.y=y; const ang = rand(-Math.PI,0); p.vx = Math.cos(ang)*rand(20,spread); p.vy = Math.sin(ang)*rand(20,Math.abs(vy)); p.life=rand(0.6,1.2); this.active.push(p); } },
+  update(dt){
+    for(let i=this.active.length-1;i>=0;i--){
+      const p=this.active[i];
+      p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 200*dt; p.life -= dt;
+      if(p.life<=0){ this.pool.push(p); this.active.splice(i,1); }
+    }
+  },
+  render(ctx){
+    ctx.save();
+    ctx.fillStyle='rgba(255,255,255,0.85)';
+    for(const p of this.active) ctx.fillRect(p.x-1,p.y-1,3,3);
+    ctx.restore();
+  }
+};
+Particles.init(400);
+
+/* ============================== //Audio ================================= */
+const Audio = {
+  ctx:null, gainMaster:null, gainMusic:null, gainSfx:null, oscMusic:null, initialized:false,
+  init(){
+    if(this.initialized) return;
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.gainMaster = this.ctx.createGain(); this.gainMusic = this.ctx.createGain(); this.gainSfx = this.ctx.createGain();
+    this.gainMaster.gain.value = parseFloat(document.getElementById('volMaster').value);
+    this.gainMusic.gain.value = parseFloat(document.getElementById('volMusic').value);
+    this.gainSfx.gain.value = parseFloat(document.getElementById('volSfx').value);
+    this.gainMusic.connect(this.gainMaster); this.gainSfx.connect(this.gainMaster);
+    this.gainMaster.connect(this.ctx.destination);
+    // simple ambient music: two oscillators, low volume, with filter
+    const baseFilter = this.ctx.createBiquadFilter(); baseFilter.type='lowpass'; baseFilter.frequency.value=800;
+    this.oscMusic = this.ctx.createOscillator(); this.oscMusic.type='sine'; this.oscMusic.frequency.value=55;
+    const osc2 = this.ctx.createOscillator(); osc2.type='sawtooth'; osc2.frequency.value=110;
+    this.oscGain = this.ctx.createGain(); this.oscGain.gain.value=0.02;
+    this.oscMusic.connect(this.oscGain); osc2.connect(this.oscGain);
+    this.oscGain.connect(baseFilter); baseFilter.connect(this.gainMusic);
+    this.oscMusic.start(); osc2.start();
+    this.baseFilter = baseFilter;
+    this.initialized = true;
+  },
+  setVolumes(master,music,sfx){
+    if(this.gainMaster) this.gainMaster.gain.value = master;
+    if(this.gainMusic) this.gainMusic.gain.value = music;
+    if(this.gainSfx) this.gainSfx.gain.value = sfx;
+  },
+  sfx(type='click', pitch=1){
+    if(!this.ctx) return;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type==='noise' ? 'triangle' : 'square';
+    o.frequency.value = 200 * pitch;
+    g.gain.value = 0.08;
+    o.connect(g); g.connect(this.gainSfx);
+    o.start();
+    o.stop(this.ctx.currentTime + 0.08);
+  },
+  tensionFilter(val){ if(this.baseFilter) this.baseFilter.frequency.value = 400 + (1-val)*1200; }
+};
+document.getElementById('volMaster').addEventListener('input', e=>Audio.setVolumes(parseFloat(e.target.value), parseFloat(document.getElementById('volMusic').value), parseFloat(document.getElementById('volSfx').value)));
+document.getElementById('volMusic').addEventListener('input', e=>Audio.setVolumes(parseFloat(document.getElementById('volMaster').value), parseFloat(e.target.value), parseFloat(document.getElementById('volSfx').value)));
+document.getElementById('volSfx').addEventListener('input', e=>Audio.setVolumes(parseFloat(document.getElementById('volMaster').value), parseFloat(document.getElementById('volMusic').value), parseFloat(e.target.value)));
+
+/* ============================== //World & Modifiers ====================== */
+const world = {
+  time: 0, score: 0, combo:0, lives:3, heat:0,
+  modifiers: { wind:0, current:0, hazard:false },
+  runUpgrades: [], timer:0
+};
+function newRun(){
+  world.time=0; world.score=0; world.combo=0; world.lives=3; world.heat=0; world.timer=0;
+  seed = Math.floor(Math.random()*1000000);
+  // random modifiers per run
+  world.modifiers.wind = (seededRand()-0.5)*40; // -20..20
+  world.modifiers.current = (seededRand()-0.5)*30;
+  world.modifiers.hazard = seededRand() < 0.5;
+  setModifiersIcons();
+  rod.durability = 100; rod.integrity = 100; rod.angle=0;
+  Particles.active.length=0;
+  fish = null;
+  tension = 0;
+  Audio.sfx('click',1.2);
+}
+
+/* ============================== //FishAI ================================= */
+const RARITIES = [
+  {name:'Common',mult:1,base:0.6,color:'#76e39b'},
+  {name:'Rare',mult:1.6,base:0.4,color:'#5fb6ff'},
+  {name:'Epic',mult:2.4,base:0.27,color:'#c78cff'},
+  {name:'Legendary',mult:3.8,base:0.15,color:'#ffd36a'},
+  {name:'Boss',mult:8,base:0.06,color:'#ff8a8a'}
+];
+let fish = null;
+let nextSpawn = 1.5;
+let bossSpawned = false;
+
+function spawnFish(isBoss=false){
+  const r = isBoss ? RARITIES[4] : choose([RARITIES[0],RARITIES[0],RARITIES[1],RARITIES[2],RARITIES[3]]);
+  const weight = rand(1.8,8.0) * r.mult * (1 + world.heat*0.08);
+  fish = {
+    id: Date.now(),
+    rarity: r,
+    weight: weight,
+    x: rand(100, W-100),
+    y: rand(H*0.5, H*0.8),
+    vx: rand(-30,30),
+    vy: 0,
+    maxStamina: 40 * r.mult * (isBoss?3:1),
+    stamina: 40 * r.mult * (isBoss?3:1),
+    burstCooldown: 0,
+    burstTimer: 0,
+    state:'idle',
+    boss: isBoss,
+    bossPhase:1,
+    telegraph:0
+  };
+  // small splash visual
+  Particles.spawn(fish.x, fish.y, 12, 80, -120);
+  Audio.sfx('click', 0.8);
+}
+function updateFish(dt){
+  if(!fish) return;
+  // simple roaming when not hooked
+  if(!hooked.targetFish || hooked.targetFish !== fish){
+    fish.x += fish.vx * dt;
+    if(fish.x < 60 || fish.x > W-60) fish.vx *= -1;
+    fish.y += Math.sin(world.time + fish.id%1000) * 6 * dt;
+  } else {
+    // when hooked, fish AI affects stamina/bursts
+    fish.burstCooldown -= dt;
+    if(fish.burstCooldown <= 0 && Math.random() < 0.02 + (fish.rarity === RARITIES[4]?0.05:0)){
+      // start burst
+      fish.burstTimer = rand(0.6, 1.4) * (fish.rarity.mult/1.2);
+      fish.burstCooldown = rand(1.4,3.0);
+      fish.telegraph = 0.6; // telegraph 0.6s
+      Audio.sfx('click',1.6);
+    }
+    if(fish.telegraph > 0) { fish.telegraph -= dt; }
+    if(fish.burstTimer > 0) { fish.burstTimer -= dt; }
+    // boss phase transitions
+    if(fish.boss){
+      if(world.score > 25 && fish.bossPhase === 1) fish.bossPhase = 2;
+      if(world.score > 45 && fish.bossPhase === 2) fish.bossPhase = 3;
+    }
+  }
+  // clamp
+  fish.x = clamp(fish.x, 50, W-50);
+  fish.y = clamp(fish.y, H*0.45, H-60);
+}
+
+/* ============================== //RodLine ================================ */
+/*
+  Simple polyline with segments + verlet-like spring constraints for visual
+  and approximate tension calculation. Head (rod tip) is fixed at top center.
+*/
+const rod = {
+  tipX: ()=> W/2, tipY: ()=> 72,
+  angle: 0, // controlled by A/D
+  maxTension: 140,
+  durability: 100,
+  integrity: 100,
+  reelPower: 90,
+  elasticity: 0.55
+};
+let lineSegments = [];
+const LINE_SEGS = 20;
+function initLine(){
+  lineSegments = [];
+  const sx = rod.tipX(), sy = rod.tipY();
+  for(let i=0;i<LINE_SEGS;i++){
+    lineSegments.push({x:sx, y: sy + i*18, oldx:sx, oldy: sy + i*18});
+  }
+}
+initLine();
+
+function simulateLine(dt){'
+  // verlet integration
+  const gravity = 10;
+  for(const p of lineSegments){
+    const vx = (p.x - p.oldx);
+    const vy = (p.y - p.oldy);
+    p.oldx = p.x; p.oldy = p.y;
+    p.x += vx;
+    p.y += vy + gravity * dt * 60 * 0.02;
+  }
+  // constrain first to rod tip (with angle offset)
+  const tipX = rod.tipX() + Math.sin(rod.angle)*20;
+  const tipY = rod.tipY() + Math.cos(rod.angle)*6;
+  lineSegments[0].x = tipX; lineSegments[0].y = tipY;
+  // constraints
+  const segLen = 18;
+  for(let iter=0; iter<3; iter++){
+    for(let i=0;i<lineSegments.length-1;i++){
+      const a=lineSegments[i], b=lineSegments[i+1];
+      let dx = b.x - a.x, dy = b.y - a.y;
+      let dist = Math.sqrt(dx*dx+dy*dy) || 0.0001;
+      let diff = (dist - segLen)/dist;
+      let adjustX = dx * diff * 0.5;
+      let adjustY = dy * diff * 0.5;
+      if(i!==0){ a.x += adjustX; a.y += adjustY; }
+      b.x -= adjustX; b.y -= adjustY;
+    }
+    // ground/hazard: if last segment touches hazard zones increase abrasion
+    if(world.modifiers.hazard){
+      const tail = lineSegments[lineSegments.length-1];
+      if(tail.y > H*0.85) { rod.integrity -= 0.02; }
+    }
+  }
+}
+
+/* ============================== //Hook & Fight ========================== */
+/*
+  Hooked state tracks target fish and fight variables like tension, thresholds,
+  pump cooldowns, stamina changes.
+*/
+let hooked = { active:false, targetFish:null, depth:0 };
+let tension = 0;
+let tensionWarning = 0.6, tensionDanger = 1.0;
+let pumpCooldown = 0;
+function startCast(){
+  if(hooked.active) return;
+  // cast simply spawns hook near some fish if close enough (simplified)
+  if(fish && Math.abs(fish.x - rod.tipX()) < 220){
+    // bite chance
+    if(Math.random() < 0.9 + world.heat*0.02){
+      hooked.active = true;
+      hooked.targetFish = fish;
+      fish.state = 'hooked';
+      Audio.sfx('click',1.4);
+    } else {
+      // miss visual
+      Particles.spawn(rod.tipX(), H*0.6, 16, 120, -120);
+      Audio.sfx('click',0.6);
+    }
+  } else {
+    // cast nothing
+    Audio.sfx('click',0.6);
+  }
+}
+canvas.addEventListener('dblclick', startCast); // quick testing; primary start is auto spawn/catch when fish present
+
+function updateFight(dt){
+  if(!hooked.active || !hooked.targetFish) return;
+  const f = hooked.targetFish;
+  // compute tension from distance fish <-> tip and relative velocities
+  const tip = lineSegments[lineSegments.length-1];
+  const dx = f.x - tip.x, dy = f.y - tip.y;
+  const dist = Math.sqrt(dx*dx + dy*dy);
+  const velocityFactor = Math.abs(f.vx) * 0.2;
+  // base tension from dist and elasticity
+  const base = dist * (rod.elasticity || rod.elasticity === 0 ? 0.03 : 0.03);
+  // modifier from wind/current
+  const modWind = world.modifiers.wind * 0.002;
+  const modCurr = Math.abs(world.modifiers.current) * 0.002;
+  // if fish in burst, increase tension fast
+  let burstEffect = 0;
+  if(f.burstTimer > 0){
+    burstEffect = 40 * (f.rarity.mult/1.5) * (f.boss ? f.bossPhase : 1);
+  }
+  // reel and ease effects
+  let reelEff = Input.reel ? rod.reelPower : 0;
+  if(Input.reel && pumpCooldown <= 0) reelEff += 0; // pump handled separately
+  if(Input.ease) reelEff -= rod.reelPower * 0.7;
+  // pump action
+  if(Input.pump && pumpCooldown <= 0){
+    // pump reduces fish stamina if timed and slightly increases tension
+    const pumpSuccess = f.telegraph <= 0; // good pump if no telegraph (simplified)
+    if(pumpSuccess){
+      f.stamina -= 12 + (rod.reelPower*0.03);
+      tension = Math.max(0, tension - 6);
+      Audio.sfx('click',1.8);
+      Particles.spawn(tip.x, tip.y, 10, 40, -80);
+    } else {
+      // bad pump increases tension
+      tension += 8 + (rod.reelPower*0.04);
+      Audio.sfx('click',0.5);
+    }
+    pumpCooldown = 0.9;
+  }
+  pumpCooldown = Math.max(0, pumpCooldown - dt);
+  // reel effect pulls fish closer (reduces dist if reel and not burst)
+  if(Input.reel && !Input.ease && f.burstTimer <= 0){
+    // effective reel power reduced when burst, increased by upgrades
+    const eff = rod.reelPower * (1 - (f.burstTimer>0 ? 0.6 : 0));
+    // move last segment towards tip and fish towards last segment
+    // we'll simulate fish being pulled by reducing fish.x/y toward tip
+    const pull = eff * dt * 0.7;
+    f.x = lerp(f.x, tip.x, clamp(pull/200, 0, 0.9));
+    f.y = lerp(f.y, tip.y, clamp(pull/200, 0, 0.9));
+    // reduce stamina when pulling
+    f.stamina -= 10 * dt;
+  }
+  // passive stamina regen when eased
+  if(Input.ease) f.stamina = Math.min(f.maxStamina, f.stamina + 8*dt);
+  // tension accumulates
+  tension += (base + velocityFactor*0.3 + modWind + modCurr + burstEffect) * dt;
+  // if player too long pulling while tension high, stamina reduces faster
+  if(tension > rod.maxTension*0.8 && Input.reel) f.stamina -= 14 * dt;
+  // clamp tension
+  tension = clamp(tension, 0, rod.maxTension*1.6);
+  // warning/danger audio/visual
+  if(tension > rod.maxTension*0.75) {
+    // screen shake or sound
+    Audio.tensionFilter(1 - clamp(tension / (rod.maxTension*1.6), 0, 1));
+  }
+  // fish bursts: when telegraph ends and burstTimer active, large sudden tensions
+  if(f.telegraph <= 0 && f.burstTimer > 0 && f.burstTimer < 0.9){
+    // actual burst moment
+    tension += 30 * (1 + f.rarity.mult*0.2);
+    f.telegraph = 0; // ensure single application
+    Audio.sfx('click',2.4);
+    Particles.spawn(f.x, f.y, 18, 120, -120);
+  }
+  // break check
+  if(tension > rod.maxTension * (1 + 0.25 * (1 - rod.integrity/100))){
+    // probabilistic break based on durability/integrity
+    const chance = (tension - rod.maxTension) / (rod.maxTension) * 0.25;
+    if(Math.random() < chance) {
+      // break
+      rod.integrity -= rand(20, 40);
+      rod.durability -= rand(10,20);
+      hookedBreak();
+      return;
+    }
+  }
+  // check fish stamina depleted -> catch
+  if(f.stamina <= 0){
+    finishCatch(true);
+  } else {
+    // chance to escape if stamina high and tension low? or if random failure due to flee
+    if(Math.random() < 0.002 + (1 - clamp(f.stamina/f.maxStamina,0,1))*0.0005) {
+      // small chance; for realism, use events rather than pure randomness
+    }
+  }
+}
+
+/* ============================== //Hooked break & finish ================== */
+function hookedBreak(){
+  // fish escapes, lose combo, reduce lives
+  Audio.sfx('click',0.4);
+  Particles.spawn(lineSegments[lineSegments.length-1].x, lineSegments[lineSegments.length-1].y, 30, 160, -60);
+  world.lives -= 1;
+  world.combo = 0;
+  tension = 0;
+  if(hooked.targetFish) hooked.targetFish.state = 'escaped';
+  hooked.active = false; hooked.targetFish = null;
+  if(world.lives <= 0){
+    // end run
+    endRun();
+  } else {
+    // respawn fish after short delay
+    setTimeout(()=>{ if(!fish) spawnFish(); }, 1200);
+  }
+}
+
+function finishCatch(success){
+  if(!hooked.targetFish) return;
+  const f = hooked.targetFish;
+  if(success){
+    // reward weight
+    const gained = f.weight;
+    world.score += gained;
+    world.combo += 1;
+    world.heat += Math.max(0.1, gained*0.03);
+    Save.setBest(Math.max(Save.getBest(), gained));
+    // show result popup
+    document.getElementById('resultText').innerHTML = `<b>${f.rarity.name} Fish</b><br>${gained.toFixed(1)} kg`;
+    document.getElementById('resultPopup').style.display = 'flex';
+    // occasionally present run-upgrade card
+    if(Math.random() < 0.45) showUpgradeOptions();
+    // particles + sound
+    Particles.spawn(f.x, f.y, 40, 160, -160);
+    Audio.sfx('click',1.8);
+    // clear fish
+    fish = null;
+    hooked.active=false; hooked.targetFish=null;
+    tension = 0;
+  } else {
+    hookedBreak();
+  }
+}
+
+function showUpgradeOptions(){
+  const pool = [
+    {id:'maxT', text:'+ MaxTension', apply: ()=>{ rod.maxTension += 18; }},
+    {id:'reel', text:'+ReelPower', apply: ()=>{ rod.reelPower += 14; }},
+    {id:'elastic', text:'+LineElasticity', apply: ()=>{ rod.elasticity += 0.06; }},
+    {id:'dur', text:'+RodDurability', apply: ()=>{ rod.durability = Math.min(150, rod.durability + 24); }},
+    {id:'bite', text:'+BiteChance', apply: ()=>{ world.heat += 0.2; }},
+    {id:'coin', text:'+CoinBonus', apply: ()=>{ world.score += 0.2; }}
+  ];
+  const choices = [];
+  for(let i=0;i<3;i++){
+    choices.push(pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+  }
+  const container = document.getElementById('upgradeOptions');
+  container.innerHTML='';
+  choices.forEach(c => {
+    const b = document.createElement('button'); b.style.flex='1'; b.textContent=c.text; b.onclick=()=>{
+      c.apply(); document.getElementById('upgradePopup').style.display='none';
+      Audio.sfx('click',1.6);
+    }; container.appendChild(b);
+  });
+  document.getElementById('upgradePopup').style.display='flex';
+}
+
+/* ============================== //Spawn Manager ========================= */
+function spawnManager(dt){
+  world.time += dt;
+  world.timer += dt;
+  if(!fish){
+    nextSpawn -= dt;
+    if(nextSpawn <= 0){
+      // spawn fish based on heat and time
+      const bossChance = world.heat > 6 || world.time > 160;
+      if(!bossSpawned && (bossChance || world.time > 300)) { spawnFish(true); bossSpawned = true; }
+      else spawnFish(false);
+      nextSpawn = clamp(rand(1.2,3.5) - world.heat*0.02, 1.2, 4.2);
+    }
+  } else {
+    // if fish present and not hooked, chance to bite after a bit
+    if(!hooked.active && Math.random() < 0.003 + world.heat*0.001) {
+      // auto-bite: approach and set up hooking when cast
+      // For simpler flow, we auto-initiate a hooking event when player casts (dblclick or UI)
+    }
+  }
+}
+
+/* ============================== //Render ================================= */
+let shake = 0;
+function renderBackground(ctx){
+  // procedural gradient + subtle noise + water sin highlight
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#041422'); g.addColorStop(0.6,'#07283e'); g.addColorStop(1,'#062a41');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  // sun glow
+  const sunX = W*0.15, sunY = H*0.12;
+  const rg = ctx.createRadialGradient(sunX,sunY,0,sunX,sunY,200);
+  rg.addColorStop(0,'rgba(255,220,160,0.06)'); rg.addColorStop(1,'rgba(255,220,160,0)');
+  ctx.fillStyle=rg; ctx.fillRect(0,0,W,H);
+  // water sin highlight
+  ctx.save();
+  ctx.translate(0, H*0.45);
+  ctx.globalAlpha = 0.12;
+  ctx.fillStyle = '#86c7ff';
+  for(let i=0;i<6;i++){
+    const amp = 8 + i*2;
+    ctx.beginPath();
+    for(let x=0;x<W;x+=20){
+      const y = Math.sin((x*0.01)+(time*0.8)+(i*0.6))*amp + (i*6);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, H); ctx.lineTo(0,H); ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function renderLine(ctx){
+  ctx.save();
+  // draw line segments as smooth polyline
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(220,240,255,0.95)';
+  ctx.beginPath();
+  ctx.moveTo(lineSegments[0].x, lineSegments[0].y);
+  for(let i=1;i<lineSegments.length;i++) ctx.lineTo(lineSegments[i].x, lineSegments[i].y);
+  ctx.stroke();
+  // draw hook
+  const tail = lineSegments[lineSegments.length-1];
+  ctx.fillStyle = '#ffe2b3';
+  ctx.beginPath(); ctx.arc(tail.x, tail.y, 6, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function renderFish(ctx){
+  if(!fish) return;
+  // glow for rare
+  if(fish.rarity.name !== 'Common'){
+    ctx.save();
+    ctx.beginPath();
+    ctx.fillStyle = fish.rarity.color;
+    ctx.globalAlpha = 0.08;
+    ctx.ellipse(fish.x, fish.y, 42, 20, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+  // body
+  ctx.save();
+  ctx.translate(fish.x, fish.y);
+  ctx.rotate(Math.sin(world.time*0.8 + fish.x*0.001)*0.12);
+  // body ellipse
+  ctx.fillStyle = fish.rarity.color;
+  ctx.beginPath(); ctx.ellipse(0,0,22,12,0,0,Math.PI*2); ctx.fill();
+  // fins
+  ctx.fillStyle = 'rgba(30,30,30,0.12)';
+  ctx.beginPath(); ctx.moveTo(-10, -2); ctx.lineTo(-20, -8); ctx.lineTo(-6, -6); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(10, 2); ctx.lineTo(22, 8); ctx.lineTo(8, 6); ctx.closePath(); ctx.fill();
+  // eye
+  ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(8, -3, 2.2, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+  // telegraph bubble
+  if(fish.telegraph > 0){
+    ctx.save(); ctx.globalAlpha = 0.2 + 0.4*(fish.telegraph/0.6);
+    ctx.beginPath(); ctx.arc(fish.x, fish.y-16, 18 * (1 + (fish.telegraph/0.6)), 0, Math.PI*2); ctx.fillStyle = '#cfeeff'; ctx.fill(); ctx.restore();
+  }
+}
+
+/* ============================== //Debug ================================= */
+const debug = { show:false, fps:0, frames:0, timer:0 };
+
+/* ============================== //Main Update ============================ */
+let time = 0;
+function fixedUpdate(dt){
+  if(paused) return;
+  time += dt;
+  world.time += dt;
+  // input influences rod angle
+  rod.angle += Input.dir * dt * 1.8;
+  rod.angle = clamp(rod.angle, -0.7, 0.7);
+  // simulate line physics
+  simulateLine(dt);
+  // if not hooked, try to auto cast when user holds reel or clicks -> simplified: startCast on first reel down
+  if(Input.reel && !hooked.active && fish && Math.abs(fish.x - rod.tipX()) < 220){
+    startCast();
+  }
+  // spawn manager
+  spawnManager(dt);
+  // update fish
+  updateFish(dt);
+  // fight update
+  updateFight(dt);
+  // particles
+  Particles.update(dt);
+  // tension decay slowly when not pulling
+  if(!Input.reel) tension = Math.max(0, tension - 20*dt);
+  // update HUD
+  updateHUD();
+  // update audio filter based on tension normalized
+  Audio.tensionFilter(clamp(tension / (rod.maxTension*1.2), 0, 1));
+  // debug
+  debug.timer += dt; debug.frames++; if(debug.timer >= 1){ debug.fps = debug.frames / debug.timer; debug.frames=0; debug.timer=0; }
+  if(debug.show){
+    document.getElementById('debug').innerText = `FPS: ${debug.fps.toFixed(1)}\nTension: ${tension.toFixed(1)}\nHooked: ${hooked.active? 'YES' : 'NO' }\nFishStam: ${fish ? fish.stamina.toFixed(1) : 'N/A'}`;
+  }
+}
+
+/* ============================== //Rendering Loop ======================== */
+function render(){
+  // optional screen shake on danger
+  const shakeAmt = clamp((tension - rod.maxTension*0.7)/rod.maxTension, 0, 1) * 6;
+  const sx = rand(-shakeAmt, shakeAmt), sy = rand(-shakeAmt, shakeAmt);
+  ctx.save(); ctx.translate(sx, sy);
+  renderBackground(ctx);
+  // draw water surface band
+  ctx.save();
+  ctx.globalAlpha = 0.06;
+  ctx.fillStyle = '#bfe9ff';
+  ctx.fillRect(0, H*0.44, W, H*0.02);
+  ctx.restore();
+  // draw fish
+  renderFish(ctx);
+  // draw line
+  renderLine(ctx);
+  // draw particles
+  Particles.render(ctx);
+  // UI overlays (we use DOM for HUD)
+  ctx.restore();
+}
+
+/* ============================== //Run end ================================= */
+function endRun(){
+  running = false;
+  alert(`Run ended. Score: ${world.score.toFixed(1)}kg`);
+  document.getElementById('overlayStart').style.display='flex';
+}
+
+/* ============================== //Helpers: Spawn initial fish ============ */
+spawnFish();
+
+/* ============================== //Auto-start small UX tweaks ============ */
+window.addEventListener('click', ()=> { if(!Audio.initialized){ Audio.init(); } }, {once:true});
+
+/* ============================== //Start (if you want auto) ============== */
+/* Uncomment to auto-start:
+startGame();
+*/
+
+</script>
+</body>
+</html>
